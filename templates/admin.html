@@ -1,0 +1,610 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Admin Dashboard</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 25px;
+            background: #101827;
+            color: #f1f5f9;
+            font-family: Arial, sans-serif;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            margin: 0;
+        }
+
+        .header-actions {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            padding: 11px 18px;
+            border-radius: 7px;
+            text-decoration: none;
+            color: white;
+            font-size: 14px;
+            display: inline-block;
+        }
+
+        .export-btn {
+            background: #16834a;
+        }
+
+        .logout {
+            background: #dc4444;
+        }
+
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            gap: 18px;
+            margin-bottom: 30px;
+        }
+
+        .stat-card {
+            background: #1c293b;
+            padding: 22px;
+            border-radius: 12px;
+        }
+
+        .stat-card p {
+            color: #aab5c5;
+            margin: 0 0 12px;
+        }
+
+        .stat-card h2 {
+            font-size: 30px;
+            margin: 0;
+        }
+
+        .section {
+            background: #1c293b;
+            padding: 22px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+        }
+
+        .section h2 {
+            margin-top: 0;
+        }
+
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 380px;
+        }
+
+        .chart-container.tall {
+            height: 450px;
+        }
+
+        .analytics-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+
+        .search {
+            width: 100%;
+            padding: 13px;
+            margin-bottom: 18px;
+            border-radius: 7px;
+            border: 1px solid #42516a;
+            background: #101827;
+            color: white;
+            font-size: 15px;
+        }
+
+        .table-wrapper {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 950px;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 13px;
+            border-bottom: 1px solid #344256;
+            font-size: 13px;
+        }
+
+        th {
+            background: #26364d;
+            color: #dbeafe;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        tr:hover {
+            background: #26364d;
+        }
+
+        .selected {
+            color: #6ee7a0;
+            font-weight: bold;
+        }
+
+        .rank {
+            color: #93c5fd;
+            font-weight: bold;
+        }
+
+        .percentage {
+            color: #6ee7a0;
+            font-weight: bold;
+        }
+
+        .empty {
+            color: #aab5c5;
+            text-align: center;
+            padding: 25px;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 14px;
+            }
+
+            .section {
+                padding: 15px;
+            }
+
+            .chart-container {
+                height: 300px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- HEADER -->
+
+    <div class="header">
+
+        <div>
+            <h1>Admin Dashboard</h1>
+            <p>Blind Voting Platform</p>
+        </div>
+
+        <div class="header-actions">
+
+            <a
+                class="btn export-btn"
+                href="{{ url_for('export_votes') }}"
+            >
+                Download Excel
+            </a>
+
+            <a
+                class="btn logout"
+                href="{{ url_for('admin_logout') }}"
+            >
+                Logout
+            </a>
+
+        </div>
+
+    </div>
+
+
+    <!-- SUMMARY CARDS -->
+
+    <div class="stats">
+
+        <div class="stat-card">
+            <p>Total Votes</p>
+            <h2>{{ total_votes }}</h2>
+        </div>
+
+        <div class="stat-card">
+            <p>Participating Employees</p>
+            <h2>{{ total_employees }}</h2>
+        </div>
+
+        <div class="stat-card">
+            <p>Unique Selected Models</p>
+            <h2>{{ model_analytics|length }}</h2>
+        </div>
+
+        <div class="stat-card">
+            <p>Model Categories</p>
+            <h2>{{ category_analytics|length }}</h2>
+        </div>
+
+    </div>
+
+
+    <!-- MODEL RANKING -->
+
+    <div class="section">
+
+        <h2>Model Popularity Ranking</h2>
+
+        {% if model_analytics %}
+
+        <div class="table-wrapper">
+
+            <table>
+
+                <thead>
+                    <tr>
+                        <th>Rank</th>
+                        <th>Model Filename</th>
+                        <th>Total Selections</th>
+                        <th>Selection Percentage</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                    {% for model in model_analytics %}
+
+                    <tr>
+                        <td class="rank">#{{ loop.index }}</td>
+
+                        <td>{{ model.filename }}</td>
+
+                        <td>{{ model.votes }}</td>
+
+                        <td class="percentage">
+                            {{ model.percentage }}%
+                        </td>
+                    </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+        {% else %}
+
+        <p class="empty">No model selections yet.</p>
+
+        {% endif %}
+
+    </div>
+
+
+    <!-- MODEL CHART -->
+
+    <div class="section">
+
+        <h2>Top 10 Most Selected Models</h2>
+
+        {% if model_analytics %}
+
+        <div class="chart-container tall">
+            <canvas id="modelChart"></canvas>
+        </div>
+
+        {% else %}
+
+        <p class="empty">No data available.</p>
+
+        {% endif %}
+
+    </div>
+
+
+    <!-- CATEGORY ANALYTICS -->
+
+    <div class="section">
+
+        <h2>Category-wise Performance</h2>
+
+        {% if category_analytics %}
+
+        <div class="analytics-grid">
+
+            <div class="chart-container">
+                <canvas id="categoryChart"></canvas>
+            </div>
+
+            <div class="table-wrapper">
+
+                <table>
+
+                    <thead>
+                        <tr>
+                            <th>Category</th>
+                            <th>Selections</th>
+                            <th>Percentage</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        {% for category in category_analytics %}
+
+                        <tr>
+                            <td>{{ category.category }}</td>
+                            <td>{{ category.votes }}</td>
+                            <td class="percentage">
+                                {{ category.percentage }}%
+                            </td>
+                        </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </div>
+
+        {% else %}
+
+        <p class="empty">No category data available.</p>
+
+        {% endif %}
+
+    </div>
+
+
+    <!-- EMPLOYEE VOTING DETAILS -->
+
+    <div class="section">
+
+        <h2>Employee Voting Details</h2>
+
+        <input
+            type="text"
+            id="searchInput"
+            class="search"
+            placeholder="Search employee, email or model filename..."
+            onkeyup="filterTable()"
+        >
+
+
+            <table id="votesTable">
+
+                <thead>
+                    <tr>
+                        <th onclick="sortTable(0)">Employee</th>
+                        <th onclick="sortTable(1)">Email</th>
+                        <th onclick="sortTable(2)">Pair</th>
+                        <th onclick="sortTable(3)">Model A</th>
+                        <th onclick="sortTable(4)">Model B</th>
+                        <th onclick="sortTable(5)">Selected</th>
+                        <th onclick="sortTable(6)">Selected Filename</th>
+                        <th onclick="sortTable(7)">Date</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                    {% for vote in votes %}
+
+                    <tr>
+                        <td>{{ vote.employee_name }}</td>
+                        <td>{{ vote.employee_email }}</td>
+                        <td>{{ vote.pair_number }}</td>
+                        <td>{{ vote.model_a }}</td>
+                        <td>{{ vote.model_b }}</td>
+
+                        <td class="selected">
+                            Model {{ vote.selected_model }}
+                        </td>
+
+                        <td class="selected">
+                            {{ vote.selected_file }}
+                        </td>
+
+                        <td>{{ vote.created_at }}</td>
+                    </tr>
+
+                    {% else %}
+
+                    <tr>
+                        <td colspan="8" class="empty">
+                            No voting records found.
+                        </td>
+                    </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    </div>
+
+
+    <!-- CHARTS -->
+
+
+<!-- CHARTS -->
+
+<!-- CHARTS -->
+<script>
+const modelData = JSON.parse('{{ model_analytics | tojson | safe }}');
+const categoryData = JSON.parse('{{ category_analytics | tojson | safe }}');
+
+    if (modelData.length > 0) {
+        const modelCanvas = document.getElementById("modelChart");
+
+        if (modelCanvas) {
+            const topModels = modelData.slice(0, 10);
+
+            new Chart(modelCanvas, {
+                type: "bar",
+                data: {
+                    labels: topModels.map(item => item.filename),
+                    datasets: [{
+                        label: "Number of Selections",
+                        data: topModels.map(item => item.votes),
+                        backgroundColor: "#3b82f6",
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    indexAxis: "y",
+                    maintainAspectRatio: false,
+                    responsive: true,
+                    plugins: {
+                        legend: {
+                            labels: {
+                                color: "#f1f5f9"
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            beginAtZero: true,
+                            ticks: {
+                                color: "#cbd5e1",
+                                precision: 0
+                            },
+                            grid: {
+                                color: "#344256"
+                            }
+                        },
+                        y: {
+                            ticks: {
+                                color: "#cbd5e1"
+                            },
+                            grid: {
+                                display: false
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    if (categoryData.length > 0) {
+        const categoryCanvas = document.getElementById("categoryChart");
+
+        if (categoryCanvas) {
+            new Chart(categoryCanvas, {
+                type: "doughnut",
+                data: {
+                    labels: categoryData.map(item => item.category),
+                    datasets: [{
+                        label: "Category Selections",
+                        data: categoryData.map(item => item.votes),
+                        backgroundColor: [
+                            "#3b82f6",
+                            "#22c55e",
+                            "#f59e0b",
+                            "#a855f7",
+                            "#ef4444",
+                            "#06b6d4",
+                            "#ec4899",
+                            "#84cc16",
+                            "#f97316",
+                            "#6366f1"
+                        ],
+                        borderWidth: 2,
+                        borderColor: "#1c293b"
+                    }]
+                },
+                options: {
+                    maintainAspectRatio: false,
+                    responsive: true,
+                    plugins: {
+                        legend: {
+                            position: "bottom",
+                            labels: {
+                                color: "#f1f5f9",
+                                padding: 15
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    function filterTable() {
+        const input = document
+            .getElementById("searchInput")
+            .value.toLowerCase();
+
+        const rows = document
+            .getElementById("votesTable")
+            .getElementsByTagName("tbody")[0]
+            .getElementsByTagName("tr");
+
+        for (let row of rows) {
+            const text = row.innerText.toLowerCase();
+
+            row.style.display = text.includes(input) ? "" : "none";
+        }
+    }
+
+    function sortTable(columnIndex) {
+        const table = document.getElementById("votesTable");
+        const tbody = table.tBodies[0];
+        const rows = Array.from(tbody.rows);
+
+        const ascending =
+            table.dataset.sortColumn != columnIndex ||
+            table.dataset.sortDirection != "asc";
+
+        rows.sort((a, b) => {
+            const valueA = a.cells[columnIndex].innerText.trim();
+            const valueB = b.cells[columnIndex].innerText.trim();
+
+            const numberA = Number(valueA);
+            const numberB = Number(valueB);
+
+            if (!isNaN(numberA) && !isNaN(numberB)) {
+                return ascending
+                    ? numberA - numberB
+                    : numberB - numberA;
+            }
+
+            return ascending
+                ? valueA.localeCompare(valueB)
+                : valueB.localeCompare(valueA);
+        });
+
+        rows.forEach(row => tbody.appendChild(row));
+
+        table.dataset.sortColumn = columnIndex;
+        table.dataset.sortDirection = ascending ? "asc" : "desc";
+    }
+</script>
+
+
+
+</body>
+</html>

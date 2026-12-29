@@ -1,0 +1,500 @@
+
+import os
+import random
+import hmac
+from pathlib import Path
+from io import BytesIO
+from datetime import datetime
+
+from dotenv import load_dotenv
+from supabase import create_client
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+from flask import (
+    Flask, render_template, request, redirect,
+    url_for, session, send_from_directory, abort,
+    flash, send_file
+)
+
+load_dotenv(Path(__file__).parent / ".env", override=True)
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY")
+
+SUPABASE_URL = os.environ.get("SUPABASE_URL")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
+
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
+
+if not app.secret_key:
+    raise RuntimeError("SECRET_KEY is missing from .env")
+
+if not SUPABASE_URL or not SUPABASE_KEY:
+    raise RuntimeError("Supabase credentials are missing from .env")
+
+if not ADMIN_USERNAME or not ADMIN_PASSWORD:
+    raise RuntimeError("Admin credentials are missing from .env")
+
+supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+MODELS_FOLDER = Path(app.root_path) / "static" / "models"
+TOTAL_PAIRS = 10
+
+
+# ---------------- FETCH ALL VOTES ----------------
+
+def fetch_all_votes():
+    all_votes = []
+    page_size = 1000
+    offset = 0
+
+    while True:
+        response = (
+            supabase.table("votes")
+            .select("*")
+            .order("created_at", desc=True)
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+
+        page = response.data or []
+        all_votes.extend(page)
+
+        if len(page) < page_size:
+            break
+
+        offset += page_size
+
+    return all_votes
+
+
+# ---------------- MODEL CATEGORY ----------------
+
+def get_model_category(filename):
+    name = filename.lower()
+
+    categories = {
+        "Animals": [
+            "animal", "dog", "cat", "bird", "horse", "lion",
+            "tiger", "elephant", "fish", "human", "character",
+            "humanoid", "creature"
+        ],
+        "Vehicles": [
+            "car", "vehicle", "bike", "motorcycle", "truck",
+            "bus", "plane", "aircraft", "boat", "train"
+        ],
+        "Furniture": [
+            "chair", "table", "sofa", "bed", "desk",
+            "cabinet", "furniture", "shelf"
+        ],
+        "Architecture": [
+            "building", "house", "room", "door", "window",
+            "wall", "architecture"
+        ],
+        "Nature": [
+            "tree", "plant", "flower", "rock", "mountain",
+            "nature", "grass"
+        ],
+        "Electronics": [
+            "phone", "computer", "laptop", "camera",
+            "keyboard", "electronic", "monitor"
+        ]
+    }
+
+    for category, keywords in categories.items():
+        if any(keyword in name for keyword in keywords):
+            return category
+
+    return "Other"
+
+
+# ---------------- ANALYTICS ----------------
+
+def calculate_analytics(votes):
+    model_counts = {}
+    category_counts = {}
+
+    total_votes = len(votes)
+
+    for vote in votes:
+        filename = vote.get("selected_file")
+
+        if not filename:
+            continue
+
+        model_counts[filename] = model_counts.get(filename, 0) + 1
+
+        category = get_model_category(filename)
+
+        category_counts[category] = (
+            category_counts.get(category, 0) + 1
+        )
+
+    model_analytics = []
+
+    for filename, count in model_counts.items():
+        percentage = (
+            round((count / total_votes) * 100, 2)
+            if total_votes else 0
+        )
+
+        model_analytics.append({
+            "filename": filename,
+            "votes": count,
+            "percentage": percentage
+        })
+
+    model_analytics.sort(
+        key=lambda item: item["votes"],
+        reverse=True
+    )
+
+    category_analytics = []
+
+    for category, count in category_counts.items():
+        percentage = (
+            round((count / total_votes) * 100, 2)
+            if total_votes else 0
+        )
+
+        category_analytics.append({
+            "category": category,
+            "votes": count,
+            "percentage": percentage
+        })
+
+    category_analytics.sort(
+        key=lambda item: item["votes"],
+        reverse=True
+    )
+
+    return model_analytics, category_analytics
+
+
+# ---------------- HOME ----------------
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+
+# ---------------- START VOTING ----------------
+
+@app.route("/vote", methods=["POST"])
+def start_voting():
+
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip()
+
+    if not name or not email:
+        return redirect(url_for("home"))
+
+    glb_files = [
+        file.name for file in MODELS_FOLDER.iterdir()
+        if file.is_file() and file.suffix.lower() == ".glb"
+    ]
+
+    if len(glb_files) < TOTAL_PAIRS * 2:
+        return "Please add at least 20 GLB files to static/models."
+
+    selected_files = random.sample(glb_files, TOTAL_PAIRS * 2)
+
+    pairs = []
+
+    for i in range(0, len(selected_files), 2):
+        pair = selected_files[i:i + 2]
+        random.shuffle(pair)
+
+        pairs.append({
+            "model_a": pair[0],
+            "model_b": pair[1]
+        })
+
+    session.clear()
+    session["employee_name"] = name
+    session["employee_email"] = email
+    session["pairs"] = pairs
+    session["current_pair"] = 0
+
+    return redirect(url_for("show_voting"))
+
+
+# ---------------- VOTING PAGE ----------------
+
+@app.route("/vote")
+def show_voting():
+
+    if "employee_name" not in session:
+        return redirect(url_for("home"))
+
+    current = session["current_pair"]
+    pairs = session["pairs"]
+
+    if current >= TOTAL_PAIRS:
+        return render_template(
+            "voting.html",
+            is_complete=True,
+            employee_name=session["employee_name"]
+        )
+
+    return render_template(
+        "voting.html",
+        is_complete=False,
+        employee_name=session["employee_name"],
+        employee_email=session["employee_email"],
+        pair_number=current + 1,
+        total_pairs=TOTAL_PAIRS,
+        model_a_url=url_for("serve_model", slot="a"),
+        model_b_url=url_for("serve_model", slot="b")
+    )
+
+
+# ---------------- SAVE VOTE ----------------
+
+@app.route("/submit-vote", methods=["POST"])
+def submit_vote():
+
+    if "employee_name" not in session:
+        return redirect(url_for("home"))
+
+    choice = request.form.get("choice")
+
+    if choice not in ["A", "B"]:
+        abort(400)
+
+    current = session["current_pair"]
+    pairs = session["pairs"]
+
+    if current >= len(pairs):
+        abort(400)
+
+    pair = pairs[current]
+
+    selected_file = (
+        pair["model_a"] if choice == "A"
+        else pair["model_b"]
+    )
+
+    vote_record = {
+        "employee_name": session["employee_name"],
+        "employee_email": session["employee_email"],
+        "pair_number": current + 1,
+        "model_a": pair["model_a"],
+        "model_b": pair["model_b"],
+        "selected_model": choice,
+        "selected_file": selected_file
+    }
+
+    try:
+        supabase.table("votes").insert(vote_record).execute()
+
+    except Exception:
+        app.logger.exception("Failed to save vote to Supabase")
+        return (
+            "Your vote could not be saved. "
+            "Please try again. Your current pair has not advanced."
+        ), 500
+
+    session["current_pair"] = current + 1
+
+    return redirect(url_for("show_voting"))
+
+
+# ---------------- SERVE 3D MODELS ----------------
+
+@app.route("/model/<slot>")
+def serve_model(slot):
+
+    if "employee_name" not in session:
+        abort(403)
+
+    if slot not in ["a", "b"]:
+        abort(404)
+
+    current = session["current_pair"]
+
+    if current >= len(session["pairs"]):
+        abort(404)
+
+    pair = session["pairs"][current]
+
+    filename = (
+        pair["model_a"] if slot == "a"
+        else pair["model_b"]
+    )
+
+    return send_from_directory(MODELS_FOLDER, filename)
+
+
+# ---------------- ADMIN LOGIN ----------------
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+
+    if session.get("admin_authenticated"):
+        return redirect(url_for("admin_dashboard"))
+
+    if request.method == "POST":
+
+        username = request.form.get("username", "")
+        password = request.form.get("password", "")
+
+        username_valid = hmac.compare_digest(
+            username.encode("utf-8"),
+            ADMIN_USERNAME.encode("utf-8")
+        )
+
+        password_valid = hmac.compare_digest(
+            password.encode("utf-8"),
+            ADMIN_PASSWORD.encode("utf-8")
+        )
+
+        if username_valid and password_valid:
+            session.clear()
+            session["admin_authenticated"] = True
+            return redirect(url_for("admin_dashboard"))
+
+        flash("Invalid username or password.")
+
+    return render_template("admin_login.html")
+
+
+# ---------------- ADMIN DASHBOARD ----------------
+
+@app.route("/admin")
+def admin_dashboard():
+
+    if not session.get("admin_authenticated"):
+        return redirect(url_for("admin_login"))
+
+    try:
+        votes = fetch_all_votes()
+
+    except Exception:
+        app.logger.exception("Could not load admin vote data")
+        return "Could not load voting data. Check the Supabase connection.", 500
+
+    total_votes = len(votes)
+
+    employees = {
+        vote["employee_email"]
+        for vote in votes
+        if vote.get("employee_email")
+    }
+
+    model_analytics, category_analytics = calculate_analytics(votes)
+
+    return render_template(
+        "admin.html",
+        votes=votes,
+        total_votes=total_votes,
+        total_employees=len(employees),
+        model_analytics=model_analytics,
+        category_analytics=category_analytics
+    )
+
+
+# ---------------- EXPORT TO EXCEL ----------------
+
+@app.route("/admin/export")
+def export_votes():
+
+    if not session.get("admin_authenticated"):
+        return redirect(url_for("admin_login"))
+
+    try:
+        votes = fetch_all_votes()
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Voting Results"
+
+        headers = [
+            "Vote ID",
+            "Employee Name",
+            "Employee Email",
+            "Pair Number",
+            "Model A",
+            "Model B",
+            "Selected Model",
+            "Selected Filename",
+            "Created At"
+        ]
+
+        sheet.append(headers)
+
+        for vote in votes:
+            sheet.append([
+                vote.get("id"),
+                vote.get("employee_name"),
+                vote.get("employee_email"),
+                vote.get("pair_number"),
+                vote.get("model_a"),
+                vote.get("model_b"),
+                vote.get("selected_model"),
+                vote.get("selected_file"),
+                vote.get("created_at")
+            ])
+
+        for cell in sheet[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill(
+                fill_type="solid",
+                fgColor="203864"
+            )
+            cell.alignment = Alignment(
+                horizontal="center",
+                vertical="center"
+            )
+
+        for column_cells in sheet.columns:
+            column_letter = column_cells[0].column_letter
+            max_length = max(
+                len(str(cell.value or ""))
+                for cell in column_cells
+            )
+            sheet.column_dimensions[column_letter].width = min(
+                max_length + 4, 45
+            )
+
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
+
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
+
+        filename = (
+            "voting_results_"
+            + datetime.now().strftime("%Y%m%d_%H%M%S")
+            + ".xlsx"
+        )
+
+        return send_file(
+            output,
+            as_attachment=True,
+            download_name=filename,
+            mimetype=(
+                "application/vnd.openxmlformats-officedocument."
+                "spreadsheetml.sheet"
+            )
+        )
+
+    except Exception:
+        app.logger.exception("Excel export failed")
+        return "Excel export failed. Please check the server logs.", 500
+
+
+# ---------------- ADMIN LOGOUT ----------------
+
+@app.route("/admin/logout")
+def admin_logout():
+
+    session.pop("admin_authenticated", None)
+
+    return redirect(url_for("admin_login"))
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
