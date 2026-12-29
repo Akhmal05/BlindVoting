@@ -5,6 +5,7 @@ import hmac
 from pathlib import Path
 from io import BytesIO
 from datetime import datetime
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 from supabase import create_client
@@ -12,7 +13,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from flask import (
     Flask, render_template, request, redirect,
-    url_for, session, send_from_directory, abort,
+    url_for, session, abort,
     flash, send_file
 )
 
@@ -38,8 +39,27 @@ if not ADMIN_USERNAME or not ADMIN_PASSWORD:
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-MODELS_FOLDER = Path(app.root_path) / "static" / "models"
+STORAGE_BUCKET = "models"
 TOTAL_PAIRS = 10
+
+
+def get_storage_model_files():
+    """Return the GLB filenames available in the public Supabase Storage bucket."""
+    response = supabase.storage.from_(STORAGE_BUCKET).list()
+    return [
+        item["name"]
+        for item in (response or [])
+        if item.get("name", "").lower().endswith(".glb")
+    ]
+
+
+def get_model_public_url(filename):
+    """Build a public URL for a GLB file stored at the bucket root."""
+    encoded_filename = quote(filename, safe="")
+    return (
+        f"{SUPABASE_URL.rstrip('/')}/storage/v1/object/public/"
+        f"{STORAGE_BUCKET}/{encoded_filename}"
+    )
 
 
 # ---------------- FETCH ALL VOTES ----------------
@@ -190,13 +210,17 @@ def start_voting():
     if not name or not email:
         return redirect(url_for("home"))
 
-    glb_files = [
-        file.name for file in MODELS_FOLDER.iterdir()
-        if file.is_file() and file.suffix.lower() == ".glb"
-    ]
+    try:
+        glb_files = get_storage_model_files()
+    except Exception:
+        app.logger.exception("Could not list GLB files in Supabase Storage")
+        return "Could not load 3D models from storage. Please contact the administrator.", 500
 
     if len(glb_files) < TOTAL_PAIRS * 2:
-        return "Please add at least 20 GLB files to static/models."
+        return (
+            f"At least {TOTAL_PAIRS * 2} GLB files are required in the "
+            f"Supabase Storage bucket '{STORAGE_BUCKET}'."
+        ), 500
 
     selected_files = random.sample(glb_files, TOTAL_PAIRS * 2)
 
@@ -245,8 +269,8 @@ def show_voting():
         employee_email=session["employee_email"],
         pair_number=current + 1,
         total_pairs=TOTAL_PAIRS,
-        model_a_url=url_for("serve_model", slot="a"),
-        model_b_url=url_for("serve_model", slot="b")
+        model_a_url=get_model_public_url(pairs[current]["model_a"]),
+        model_b_url=get_model_public_url(pairs[current]["model_b"])
     )
 
 
@@ -299,32 +323,6 @@ def submit_vote():
     session["current_pair"] = current + 1
 
     return redirect(url_for("show_voting"))
-
-
-# ---------------- SERVE 3D MODELS ----------------
-
-@app.route("/model/<slot>")
-def serve_model(slot):
-
-    if "employee_name" not in session:
-        abort(403)
-
-    if slot not in ["a", "b"]:
-        abort(404)
-
-    current = session["current_pair"]
-
-    if current >= len(session["pairs"]):
-        abort(404)
-
-    pair = session["pairs"][current]
-
-    filename = (
-        pair["model_a"] if slot == "a"
-        else pair["model_b"]
-    )
-
-    return send_from_directory(MODELS_FOLDER, filename)
 
 
 # ---------------- ADMIN LOGIN ----------------
